@@ -1,0 +1,45 @@
+image: maven:3-eclipse-temurin-17
+
+definitions:
+  steps:
+    - step: &build-test
+        name: Build and Test
+        script:
+          - mvn -B verify --file pom.xml
+          - mvn install
+          - cd target
+          - ls -la
+        artifacts:
+          - target/**
+
+    - step: &sonarqube-analysis
+        name: SonarQube Analysis
+        script:
+          - mvn verify org.sonarsource.scanner.maven:sonar-maven-plugin:sonar -Dsonar.projectKey=oneconnect-auth -Dsonar.projectName='oneconnect-auth'
+
+    - step: &docker-build-push
+        name: Build Docker Image and Push to Docker Hub
+        services:
+          - docker
+        script:
+          - RAW_VERSION=$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout)
+          - VERSION=$(echo "$RAW_VERSION" | sed 's/-SNAPSHOT//')
+          - echo "Here is the $VERSION"
+          - docker build -t onibexenjoy/auth:v$VERSION -t onibexenjoy/auth:latest .
+          - docker images
+          - echo $DOCKER_HUB_PASSWORD | docker login -u $DOCKER_HUB_USERNAME --password-stdin
+          - docker push onibexenjoy/auth:v$VERSION
+          - docker push onibexenjoy/auth:latest
+
+clone:
+  depth: full
+
+pipelines:
+  # SOC2 (MC.45/MC.102): validar cada PR antes de mergear; no publica imagen
+  pull-requests:
+    '**':
+      - step: *build-test
+  branches:
+    master:
+      - step: *build-test
+      - step: *docker-build-push
